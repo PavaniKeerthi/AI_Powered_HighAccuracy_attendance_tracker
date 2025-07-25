@@ -1,0 +1,18 @@
+# This file tells Gitpod how to prepare your development environment.
+tasks:
+  - name: Install System & Python Dependencies
+    init: |
+      # 1. Update the package list and install the Tesseract-OCR engine
+      #    This is a required system-level program for OCR.
+      echo "Installing system dependencies..."
+      sudo apt-get update && sudo apt-get install -y tesseract-ocr
+
+      # 2. Install all Python packages from your requirements file
+      echo "Installing Python packages..."
+      pip install -r requirements.txt
+    command: |
+      # 3. This command will run after the installations are complete.
+      #    It provides instructions on how to start the application.
+      echo "✅ Environment is ready."
+      echo "✅ To start the app, run the following command in the terminal:"
+      echo "streamlit run app.py"
