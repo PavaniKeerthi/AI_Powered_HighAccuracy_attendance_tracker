@@ -1,6 +1,18 @@
-streamlit
-opencv-python-headless
-pandas
-numpy
-Pillow
+# Core Web Framework for the UI
+streamlit>=1.30.0
 
+# Data Handling for reading the CSV roster
+pandas>=2.0.0
+
+# Computer Vision for face detection visualization
+# Using the headless version is best practice for server deployment
+opencv-python-headless>=4.8.0
+
+# Core Image Processing library
+Pillow>=10.0.0
+
+# Google Generative AI for interacting with the Gemini API
+google-generativeai>=0.5.0
+
+# For loading environment variables from a .env file
+python-dotenv>=1.0.0

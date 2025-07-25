@@ -1,117 +1,146 @@
+# app.py
 import streamlit as st
 import pandas as pd
 import cv2
 import numpy as np
-from PIL import Image
+from PIL import Image, UnidentifiedImageError
 import io
+import os  # <-- ADDED for accessing environment variables
+from dotenv import load_dotenv  # <-- ADDED for loading .env file
+import google.generativeai as genai
 from attendance_processor import AttendanceProcessor
 from face_detector import FaceDetector
 
-def main():
-    st.set_page_config(page_title="Google Meet Attendance Tracker", layout="centered")
-    st.title("Google Meet Attendance Tracker")
-    st.write("Upload a screenshot of your Meet and a student CSV to track attendance automatically.")
+# The generate_attendance_summary function remains unchanged and is perfect as is
+def generate_attendance_summary(api_key: str, results_df: pd.DataFrame) -> str:
+    # ... (no changes here)
+    try:
+        genai.configure(api_key=api_key)
+        model = genai.GenerativeModel('gemini-1.5-pro')
+        
+        present_count = len(results_df[results_df['Score'] > 0])
+        absent_count = len(results_df[results_df['Score'] == 0])
+        video_on_count = len(results_df[results_df['Score'] == 100])
+        absent_students = results_df[results_df['Status'] == 'Absent']['Name'].tolist()
+        absent_list = ", ".join(absent_students) if absent_students else "None"
+        
+        prompt = f"""
+        As an AI Meeting Assistant, your task is to provide a professional summary of an attendance report.
 
+        Here is the structured attendance data:
+        - Total Roster Size: {len(results_df)}
+        - Number of Attendees Present: {present_count}
+        - Number of Attendees Absent: {absent_count}
+        - Attendees with Video On: {video_on_count}
+        - Full list of absentees: {absent_list}
+
+        Based on this data, please generate a brief, professional summary.
+        1. Start with the overall attendance count (e.g., "15 out of 18 attendees were present.").
+        2. If there are any absentees, list them clearly.
+        3. Comment on the general video participation as an indicator of engagement.
+        4. The tone should be formal and informative.
+        """
+        
+        response = model.generate_content(prompt)
+        return response.text
+        
+    except Exception as e:
+        st.error(f"Could not generate AI summary. Please check your API key. Error: {e}", icon="🤖")
+        return ""
+
+
+def main():
+    # --- CHANGED: Load API Key from .env file at the start ---
+    load_dotenv()
+    api_key = os.getenv("GEMINI_API_KEY")
+
+    st.set_page_config(page_title="AI Attendance Pro", layout="wide")
+    st.title("🎓 AI Attendance Pro")
+    st.markdown("This tool uses AI to analyze your meeting screenshot against a roster for maximum accuracy.")
+
+    # --- CHANGED: Layout is now a simple vertical flow ---
+    
+    # Initialize session state
     if 'attendance_results' not in st.session_state:
         st.session_state.attendance_results = None
     if 'processed_image' not in st.session_state:
         st.session_state.processed_image = None
 
-    col1, col2 = st.columns(2)
+    # --- Section 1: Uploads ---
+    st.header("1. Upload Files")
+    uploaded_image = st.file_uploader("Choose a screenshot of the meeting", type=['png', 'jpg', 'jpeg'])
+    uploaded_csv = st.file_uploader("Choose a CSV roster with a 'Name' column", type=['csv'])
 
-    with col1:
-        st.subheader("Upload Meet Screenshot")
-        uploaded_image = st.file_uploader(
-            "Choose a screenshot",
-            type=['png', 'jpg', 'jpeg'],
-            help="Screenshot of Google Meet with participants visible"
-        )
-        if uploaded_image:
-            image = Image.open(uploaded_image)
-            st.image(image, caption="Uploaded Screenshot", use_container_width=True)
-
-    with col2:
-        st.subheader("Upload Student List")
-        uploaded_csv = st.file_uploader(
-            "Choose a CSV file",
-            type=['csv'],
-            help="CSV file with a 'Name' column"
-        )
-        df_students = None
-        if uploaded_csv:
-            try:
-                df_students = pd.read_csv(uploaded_csv)
-                st.write("Preview of Student List:")
-                st.dataframe(df_students, use_container_width=True)
-
-                if 'Name' not in df_students.columns:
-                    st.error("CSV must contain a 'Name' column.")
-                    df_students = None
-            except Exception as e:
-                st.error(f"Error reading CSV: {e}")
-
-    if uploaded_image and df_students is not None:
-        if st.button("Process Attendance", type="primary"):
-            with st.spinner("Analyzing..."):
+    # --- Section 2: Processing ---
+    st.header("2. Run Analysis")
+    
+    # Check if the API key was loaded successfully
+    if not api_key:
+        st.error("GEMINI_API_KEY not found. Please create a .env file with your key.", icon="🚨")
+    
+    df_students = None
+    if uploaded_csv:
+        try:
+            df_students = pd.read_csv(uploaded_csv)
+            if 'Name' not in df_students.columns:
+                st.error("CSV must contain a 'Name' column.", icon="❗")
+                df_students = None
+        except Exception as e:
+            st.error(f"Error reading CSV: {e}", icon="❗")
+    
+    # The button is active only when all conditions are met
+    if uploaded_image and df_students is not None and api_key:
+        if st.button("✅ Run Full AI Attendance Check", type="primary", use_container_width=True):
+            with st.spinner("AI is analyzing the screenshot... This can take a moment."):
                 try:
-                    image = Image.open(uploaded_image)
-                    image_array = np.array(image)
-                    image_cv = cv2.cvtColor(image_array, cv2.COLOR_RGB2BGR) if image_array.ndim == 3 else image_array
-
+                    image_pil = Image.open(uploaded_image).convert('RGB')
                     student_names = df_students['Name'].dropna().astype(str).tolist()
 
-                    face_detector = FaceDetector()
-                    attendance_processor = AttendanceProcessor()
-
-                    faces_data = face_detector.detect_faces_and_video_status(image_cv)
-
-                    attendance_results = attendance_processor.process_attendance(
-                        student_names, faces_data, image_cv
-                    )
+                    processor = AttendanceProcessor()
+                    # The api_key is now passed from the loaded environment variable
+                    attendance_results = processor.process_attendance(student_names, image_pil, api_key)
+                    
+                    # Visualize face boxes
+                    image_cv = cv2.cvtColor(np.array(image_pil), cv2.COLOR_RGB2BGR)
+                    visualizer = FaceDetector()
+                    visualizer.draw_face_boxes(image_cv)
 
                     st.session_state.attendance_results = attendance_results
                     st.session_state.processed_image = image_cv
-
-                    st.success("Attendance processing completed!")
+                    st.success("Analysis Complete!", icon="🎉")
                     st.rerun()
-
+                    
                 except Exception as e:
-                    st.error(f"Processing error: {e}")
-
-    if st.session_state.attendance_results is not None:
-        st.subheader("Attendance Results")
+                    st.error(f"An error occurred during analysis: {e}", icon="🚨")
+    
+    # --- Section 3: Results Display ---
+    if st.session_state.attendance_results:
+        st.header("3. Attendance Report")
         results_df = pd.DataFrame(st.session_state.attendance_results)
+        
+        # Metrics are calculated from the final, accurate data
+        total = len(results_df)
+        present = len(results_df[results_df['Score'] > 0])
+        video_on = len(results_df[results_df['Score'] == 100])
+        absent = total - present
 
-        col1, col2, col3, col4 = st.columns(4)
-        col1.metric("Total Students", len(results_df))
-        col2.metric("Video On", len(results_df[results_df['Score'] == 100]))
-        col3.metric("Video Off", len(results_df[results_df['Score'] == 50]))
-        col4.metric("Absent", len(results_df[results_df['Score'] == 0]))
-
+        # Display metrics in columns for a clean look
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Total Roster", total)
+        m2.metric("Present", present)
+        m3.metric("Video On", video_on)
+        m4.metric("Absent", absent)
+        
         st.dataframe(results_df, use_container_width=True)
+        st.download_button("⬇️ Download Report (CSV)", results_df.to_csv(index=False).encode('utf-8'), "attendance_report.csv", "text/csv")
 
-        csv_buffer = io.StringIO()
-        results_df.to_csv(csv_buffer, index=False)
-        st.download_button(
-            label="Download Attendance Report (CSV)",
-            data=csv_buffer.getvalue(),
-            file_name="attendance_report.csv",
-            mime="text/csv",
-            type="primary"
-        )
-
-        if st.session_state.processed_image is not None:
-            st.subheader("Processed Image with Face Detection")
-            display_image = cv2.cvtColor(st.session_state.processed_image, cv2.COLOR_BGR2RGB)
-            st.image(display_image, caption="Detected Faces", use_container_width=True)
-
-    with st.expander("How to use this app"):
-        st.markdown("""
-        1. Upload a Google Meet screenshot with visible participants.
-        2. Upload a CSV file with a column named **'Name'** listing students.
-        3. Click **Process Attendance** to analyze.
-        4. Download the attendance report as a CSV.
-        """)
+        with st.expander("Show Visuals and Generate AI Summary"):
+            st.image(cv2.cvtColor(st.session_state.processed_image, cv2.COLOR_BGR2RGB), caption="Blue boxes indicate detected faces (status determined by AI).")
+            st.subheader("🤖 AI-Powered Narrative Summary")
+            # The summary button can be used without re-entering the key
+            if st.button("Generate Summary", use_container_width=True):
+                summary = generate_attendance_summary(api_key, results_df)
+                if summary: st.markdown(summary)
 
 if __name__ == "__main__":
     main()
